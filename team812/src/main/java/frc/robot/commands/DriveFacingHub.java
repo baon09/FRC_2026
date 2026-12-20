@@ -6,71 +6,112 @@ package frc.robot.commands;
 
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.geometry.Translation2d;
+import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import edu.wpi.first.wpilibj.RobotBase;
 import edu.wpi.first.wpilibj.XboxController;
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
-import frc.robot.Constants.FieldConstants;
 import frc.robot.Constants.OIConstants;
 import frc.robot.Constants.RioConstants;
 import frc.robot.subsystems.AllianceConfigurationSubsystem;
 import frc.robot.subsystems.DriveSubsystemSRX;
 import frc.robot.subsystems.PoseEstimatorSubsystem;
-import frc.utils.PreussAutoDrive;
+import frc.utils.RebuiltSimManager;
 
-/* You should consider using the more terse Command factories API instead https://docs.wpilib.org/en/stable/docs/software/commandbased/organizing-command-based.html#defining-commands */
-
+/**
+ * Shoot-on-the-Move Auto-Aim command: lets the driver translate freely with the Left Stick while
+ * automatically snapping and holding robot heading onto the velocity-compensated virtual Hub target.
+ *
+ * <p>On real hardware without a gyro ({@code !RioConstants.kUseGyro && RobotBase.isReal()}), safely
+ * exits immediately. In simulation (or with a real gyro connected), locks heading smoothly onto the
+ * Alliance Hub with Shoot-on-the-Move lead compensation.
+ */
 public class DriveFacingHub extends Command {
-  /** Creates a new FaceHub. */
-  private final DriveSubsystemSRX m_DriveSubsystemSRX;
-  private final PoseEstimatorSubsystem m_PoseEstimatorSubsystem;
-  private final XboxController m_XboxController;
-  private final PreussAutoDrive m_preussAutoDrive;
-  public DriveFacingHub(DriveSubsystemSRX driveSubsystemSRX, PoseEstimatorSubsystem poseEstimatorSubsystem, XboxController xboxController) {
-    // Use addRequirements() here to declare subsystem dependencies.
-    m_DriveSubsystemSRX = driveSubsystemSRX;
-    m_PoseEstimatorSubsystem = poseEstimatorSubsystem;
-    m_XboxController = xboxController;
-    m_preussAutoDrive = new PreussAutoDrive(driveSubsystemSRX, poseEstimatorSubsystem, driveSubsystemSRX.defaultAutoConfig);
+  private static final double kAimP = 3.2;          // rad error -> [-1, 1] turn command
+  private static final double kAimD = 0.18;         // angular velocity damping
+  private static final double kAimDeadbandRad = Math.toRadians(1.2);
+
+  private final DriveSubsystemSRX m_drive;
+  private final PoseEstimatorSubsystem m_poseEstimator;
+  private final XboxController m_controller;
+  private double m_prevErrorRad = 0.0;
+
+  public DriveFacingHub(
+      DriveSubsystemSRX driveSubsystemSRX,
+      PoseEstimatorSubsystem poseEstimatorSubsystem,
+      XboxController xboxController) {
+    m_drive = driveSubsystemSRX;
+    m_poseEstimator = poseEstimatorSubsystem;
+    m_controller = xboxController;
     addRequirements(driveSubsystemSRX);
   }
-  
 
-  // Called when the command is initially scheduled.
   @Override
   public void initialize() {
-    m_preussAutoDrive.reset();
+    m_prevErrorRad = 0.0;
+    SmartDashboard.putBoolean("AutoAim/Active", true);
   }
 
-  // Called every time the scheduler runs while the command is scheduled.
   @Override
   public void execute() {
-    if (!RioConstants.kUseGyro) {
+    if (!RioConstants.kUseGyro && RobotBase.isReal()) {
       return;
     }
-    double x = -MathUtil.applyDeadband(m_XboxController.getLeftY(), OIConstants.kDriveDeadband);
-    double y = -MathUtil.applyDeadband(m_XboxController.getLeftX(), OIConstants.kDriveDeadband);
-    double currentRotation = m_PoseEstimatorSubsystem.getCurrentPose().getRotation().getRadians();
-    double desiredRotation;
-    Pose2d robotPose = m_PoseEstimatorSubsystem.getCurrentPose();
-    // If the robot is not in the scoring zone, point directly down field, otherwise point at the hub.
-    if (AllianceConfigurationSubsystem.isBlueAlliance() && robotPose.getX() >= FieldConstants.blueHubCenterX) {
-      desiredRotation = Math.PI;
-    } else if (AllianceConfigurationSubsystem.isRedAlliance() && robotPose.getX() <= FieldConstants.redHubCenterX) {
-        desiredRotation = 0.0;
+
+    double x = -MathUtil.applyDeadband(m_controller.getLeftY(), OIConstants.kDriveDeadband);
+    double y = -MathUtil.applyDeadband(m_controller.getLeftX(), OIConstants.kDriveDeadband);
+
+    Pose2d robotPose = m_poseEstimator.getCurrentPose();
+    ChassisSpeeds fieldSpeeds = m_drive.getFieldCentricChassisSpeeds();
+    Translation2d hub = RebuiltSimManager.getAllianceHubTranslation2d(
+        AllianceConfigurationSubsystem.isBlueAlliance());
+
+    // 3-iteration Shoot-on-the-Move virtual target solve (leads moving robot velocity!)
+    Translation2d virtualTarget = RebuiltSimManager.computeLeadCompensatedTarget(robotPose, fieldSpeeds, hub);
+
+    double desiredRad = Math.atan2(
+        virtualTarget.getY() - robotPose.getY(),
+        virtualTarget.getX() - robotPose.getX());
+    double currentRad = robotPose.getRotation().getRadians();
+    double errorRad = MathUtil.angleModulus(desiredRad - currentRad);
+
+    double dError = (errorRad - m_prevErrorRad) / 0.02;
+    m_prevErrorRad = errorRad;
+
+    double rotCmd = (Math.abs(errorRad) < kAimDeadbandRad)
+        ? 0.0
+        : MathUtil.clamp(kAimP * errorRad + kAimD * dError, -1.0, 1.0);
+
+    SmartDashboard.putNumber("AutoAim/HeadingErrorDeg", Math.toDegrees(errorRad));
+    SmartDashboard.putBoolean("AutoAim/Locked", Math.abs(errorRad) < Math.toRadians(3.5));
+
+    // In simulation, drive field-relative even when kUseGyro=false so strafing while auto-aiming feels effortless!
+    if (RobotBase.isSimulation()) {
+      double cos = robotPose.getRotation().getCos();
+      double sin = robotPose.getRotation().getSin();
+      double sign = AllianceConfigurationSubsystem.isBlueAlliance() ? 1.0 : -1.0;
+      double fx = x * sign;
+      double fy = y * sign;
+      double rx = fx * cos + fy * sin;
+      double ry = -fx * sin + fy * cos;
+      m_drive.drive(rx, ry, rotCmd, false, true);
     } else {
-      desiredRotation = AllianceConfigurationSubsystem.robotFrontFacingHub().getRadians();
+      m_drive.allianceRelativeDrive(x, y, rotCmd, true, true);
     }
-    double rotationError = MathUtil.angleModulus(currentRotation - desiredRotation);
-    double rotationPercent = m_preussAutoDrive.calculateClampedRotation(rotationError);
-    m_DriveSubsystemSRX.allianceRelativeDrive(x, y, rotationPercent, true, true);
   }
 
-  // Called once the command ends or is interrupted.
   @Override
-  public void end(boolean interrupted) {}
+  public void end(boolean interrupted) {
+    SmartDashboard.putBoolean("AutoAim/Active", false);
+    SmartDashboard.putBoolean("AutoAim/Locked", false);
+  }
 
-  // Returns true when the command should end.
   @Override
   public boolean isFinished() {
-    return !RioConstants.kUseGyro || Math.abs(m_XboxController.getRightX()) > 0.1;
+    if (!RioConstants.kUseGyro && RobotBase.isReal()) {
+      return true;
+    }
+    return Math.abs(RebuiltSimManager.getDriverTurnAxis(m_controller)) > 0.25;
   }
 }

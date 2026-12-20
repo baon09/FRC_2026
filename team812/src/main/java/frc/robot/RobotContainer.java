@@ -258,7 +258,7 @@ public class RobotContainer {
     );
 
   new JoystickButton(m_driverController, Button.kLeftBumper.value)
-    .onTrue(
+    .whileTrue(
         new DriveFacingHub(m_robotDrive, m_poseEstimatorSubsystem, m_driverController)
     );
 

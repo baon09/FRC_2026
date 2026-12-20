@@ -62,5 +62,35 @@ class RebuiltSimManagerTest {
     assertTrue(movedM > 0.3, "Simulated robot must translate > 0.3 m, actually moved " + movedM + " m");
     assertTrue(turnedDeg > 30.0, "Simulated robot must rotate > 30 deg, actually turned " + turnedDeg + " deg");
   }
+
+  @Test
+  void testAutoAimBallisticSolverHitsHubAcrossRange() {
+    for (double targetDist : new double[] {2.2, 3.5, 5.0}) {
+      double[] sol = RebuiltSimManager.solveBallisticShot(targetDist, 0.54, 1.83);
+      double theta = Units.degreesToRadians(58.0) + sol[0];
+      double vx = sol[1] * Math.cos(theta);
+      double vz = sol[1] * Math.sin(theta);
+      double x = 0.0;
+      double z = 0.54;
+      double dt = 0.005;
+      double hitX = -1.0;
+      for (int step = 0; step < 600; step++) {
+        double prevZ = z;
+        double spd = Math.hypot(vx, vz);
+        vx -= vx * 0.18 * spd * dt;
+        vz -= (9.81 + vz * 0.18 * spd) * dt;
+        x += vx * dt;
+        z += vz * dt;
+        if (prevZ >= 1.83 && z < 1.83 && vz < 0.0) {
+          hitX = x;
+          break;
+        }
+      }
+      double errM = Math.abs(hitX - targetDist);
+      System.out.printf("AUTO-AIM SHOT @ %.1fm -> landed %.3fm (err=%.3fm, hood=%.1fdeg, v=%.2fm/s)%n",
+          targetDist, hitX, errM, Units.radiansToDegrees(sol[0]), sol[1]);
+      assertTrue(errM < 0.35, "Ballistic shot at " + targetDist + "m missed Hub funnel (err=" + errM + "m)");
+    }
+  }
 }
 

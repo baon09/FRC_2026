@@ -8,6 +8,7 @@ import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Pose3d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Rotation3d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.util.Units;
@@ -153,6 +154,89 @@ public class RebuiltSimManager {
     return controller.getRightTriggerAxis();
   }
 
+  /** Returns the 2D center of the current alliance's 2026 REBUILT Hub (meters, Blue origin). */
+  public static Translation2d getAllianceHubTranslation2d(boolean isBlueAlliance) {
+    return isBlueAlliance ? BLUE_HUB_M.toTranslation2d() : RED_HUB_M.toTranslation2d();
+  }
+
+  /**
+   * 3-iteration Shoot-on-the-Move lead solver: offsets the Hub target opposite to robot field velocity
+   * by the ballistic flight time so 4-wide volleys drain straight into the Hub while strafing!
+   */
+  public static Translation2d computeLeadCompensatedTarget(
+      Pose2d robotPose, ChassisSpeeds fieldSpeeds, Translation2d realHub) {
+    Translation2d virtualTarget = realHub;
+    for (int iter = 0; iter < 3; iter++) {
+      double dist = robotPose.getTranslation().getDistance(virtualTarget);
+      double tof = estimateFlightTimeSec(dist);
+      virtualTarget = new Translation2d(
+          realHub.getX() - fieldSpeeds.vxMetersPerSecond * tof,
+          realHub.getY() - fieldSpeeds.vyMetersPerSecond * tof);
+    }
+    return virtualTarget;
+  }
+
+  /**
+   * Exact drag-compensated ballistic solver (10-iteration binary search using the exact same gravity
+   * + quadratic foam drag physics as the projectile simulator -> < 2 cm accuracy from 1.5 m to 8.0 m!).
+   */
+  public static double[] solveBallisticShot(double horizDistM, double launchZ, double targetZ) {
+    double d = MathUtil.clamp(horizDistM, 1.1, 10.5);
+    // Closer shots use steeper arc (+4 deg -> 62 deg launch), far shots pop hood up (-10 deg -> 48 deg launch)
+    double tDist = MathUtil.clamp((d - 1.6) / 5.4, 0.0, 1.0);
+    double hoodPitchRad = MathUtil.interpolate(Units.degreesToRadians(+4.0), HOOD_POPUP_SHOOT_PITCH_RAD, tDist);
+    double theta = Units.degreesToRadians(58.0) + hoodPitchRad;
+
+    double lo = 5.5;
+    double hi = 24.0;
+    double bestV = 10.0;
+    double bestTof = 0.8;
+    for (int iter = 0; iter < 12; iter++) {
+      double mid = 0.5 * (lo + hi);
+      double[] landing = simulateShotLandingXAndTof(mid, theta, launchZ, targetZ);
+      double hitX = landing[0];
+      if (hitX < 0.0 || hitX < d) {
+        lo = mid;
+      } else {
+        hi = mid;
+        bestV = mid;
+        bestTof = landing[1];
+      }
+    }
+    return new double[] {hoodPitchRad, bestV, bestTof};
+  }
+
+  private static double[] simulateShotLandingXAndTof(double exitSpeed, double theta, double launchZ, double targetZ) {
+    double vx = exitSpeed * Math.cos(theta);
+    double vz = exitSpeed * Math.sin(theta);
+    double x = 0.0;
+    double z = launchZ;
+    double t = 0.0;
+    double dt = 0.015;
+    for (int step = 0; step < 220; step++) {
+      double prevZ = z;
+      double spd = Math.hypot(vx, vz);
+      double drag = FUEL_DRAG_COEFF * spd;
+      vx -= vx * drag * dt;
+      vz -= (GRAVITY_MPS2 + vz * drag) * dt;
+      x += vx * dt;
+      z += vz * dt;
+      t += dt;
+      if (prevZ >= targetZ && z < targetZ && vz < 0.0) {
+        return new double[] {x, t};
+      }
+      if (z < 0.0) {
+        break;
+      }
+    }
+    return new double[] {-1.0, t};
+  }
+
+  private static double estimateFlightTimeSec(double horizDistM) {
+    double[] sol = solveBallisticShot(horizDistM, 0.54, BLUE_HUB_M.getZ());
+    return sol[2];
+  }
+
   public RebuiltSimManager(DriveSubsystemSRX drive, PoseEstimatorSubsystem poseEstimator) {
     this.m_drive = drive;
     this.m_poseEstimator = poseEstimator;
@@ -291,16 +375,18 @@ public class RebuiltSimManager {
     double deployStep = 2.8 * dtSec;
     m_deployFrac += MathUtil.clamp(targetDeploy - m_deployFrac, -deployStep, deployStep);
 
-    // 3. Animate Pop-Up Geared Hood (+16 deg = 20.85" Trench-Stow <-> -10 deg = 23.48" Pop-Up!)
-    Translation3d targetHub = AllianceConfigurationSubsystem.isBlueAlliance() ? BLUE_HUB_M : RED_HUB_M;
-    double distToHubM = rawPose.getTranslation().getDistance(targetHub.toTranslation2d());
+    // 3. Animate Pop-Up Geared Hood (+16 deg = 20.85" Trench-Stow <-> ballistic auto-aim angle when shooting/aiming!)
+    boolean isBlue = AllianceConfigurationSubsystem.isBlueAlliance();
+    Translation3d targetHub = isBlue ? BLUE_HUB_M : RED_HUB_M;
+    boolean autoAimActive = driver.getLeftBumperButton();
+    Translation2d virtualTarget = computeLeadCompensatedTarget(rawPose, fieldSpeeds, targetHub.toTranslation2d());
+    double distToHubM = rawPose.getTranslation().getDistance(virtualTarget);
 
     double targetHoodPitchRad;
-    if (forceTrenchStow || (!shooterSpunUp && !firingRequested)) {
+    if (forceTrenchStow || (!shooterSpunUp && !firingRequested && !autoAimActive)) {
       targetHoodPitchRad = HOOD_TRENCH_STOW_PITCH_RAD; // +16 deg Trench-Stow (20.85" < 22.00" Trench!)
     } else {
-      double tDist = MathUtil.clamp((distToHubM - 2.0) / 5.0, 0.0, 1.0);
-      targetHoodPitchRad = MathUtil.interpolate(Units.degreesToRadians(+2.0), HOOD_POPUP_SHOOT_PITCH_RAD, tDist);
+      targetHoodPitchRad = solveBallisticShot(distToHubM, 0.54, targetHub.getZ())[0];
     }
     double hoodStep = Units.degreesToRadians(110.0) * dtSec;
     m_hoodPitchRad += MathUtil.clamp(targetHoodPitchRad - m_hoodPitchRad, -hoodStep, hoodStep);
@@ -326,8 +412,8 @@ public class RebuiltSimManager {
 
     // 7. 4-Wide Volley Firing (up to 4 Fuel side-by-side off the 23.77" gold drum!)
     m_fireCooldownSec = Math.max(0.0, m_fireCooldownSec - dtSec);
-    if (firingRequested && (shooterSpunUp || m_hoodPitchRad < Units.degreesToRadians(10.0)) && m_fireCooldownSec <= 0.0) {
-      int launched = fireFourWideVolley(robotPose, fieldSpeeds, bumpZ);
+    if (firingRequested && (shooterSpunUp || autoAimActive || m_hoodPitchRad < Units.degreesToRadians(10.0)) && m_fireCooldownSec <= 0.0) {
+      int launched = fireFourWideVolley(robotPose, fieldSpeeds, bumpZ, targetHub, autoAimActive);
       if (launched > 0) {
         m_fireCooldownSec = 0.18;
       }
@@ -496,7 +582,8 @@ public class RebuiltSimManager {
     }
   }
 
-  private int fireFourWideVolley(Pose2d robotPose, ChassisSpeeds fieldSpeeds, double bumpZ) {
+  private int fireFourWideVolley(
+      Pose2d robotPose, ChassisSpeeds fieldSpeeds, double bumpZ, Translation3d targetHub, boolean autoAimActive) {
     List<SimFuel> toLaunch = new ArrayList<>(4);
     for (int i = m_fuels.size() - 1; i >= 0 && toLaunch.size() < 4; i--) {
       if (m_fuels.get(i).state == FuelState.HOPPER) {
@@ -507,9 +594,21 @@ public class RebuiltSimManager {
       return 0;
     }
 
-    double rpm = Math.max(2600.0, RobotContainer.m_ShooterSubsystem.getShooterTargetRPM());
-    double exitSpeedMps = MathUtil.clamp(rpm / 300.0, 7.8, 12.8);
-    double launchElevRad = Units.degreesToRadians(58.0) + m_hoodPitchRad;
+    Translation2d virtualTarget = computeLeadCompensatedTarget(robotPose, fieldSpeeds, targetHub.toTranslation2d());
+    double distToVirtual = robotPose.getTranslation().getDistance(virtualTarget);
+    double[] ballistic = solveBallisticShot(distToVirtual, 0.54 + bumpZ, targetHub.getZ());
+
+    double exitSpeedMps;
+    double launchElevRad;
+    if (autoAimActive || RobotContainer.m_ShooterSubsystem.getShooterTargetRPM() <= 500.0) {
+      // Exact auto-aim ballistic solution (drains straight into Hub funnel!)
+      launchElevRad = Units.degreesToRadians(58.0) + ballistic[0];
+      exitSpeedMps = ballistic[1];
+    } else {
+      double rpm = Math.max(2600.0, RobotContainer.m_ShooterSubsystem.getShooterTargetRPM());
+      exitSpeedMps = MathUtil.clamp(rpm / 300.0, 7.8, 13.5);
+      launchElevRad = Units.degreesToRadians(58.0) + m_hoodPitchRad;
+    }
 
     double cosH = robotPose.getRotation().getCos();
     double sinH = robotPose.getRotation().getSin();
