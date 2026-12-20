@@ -1,7 +1,7 @@
 {
   "name": "FRC 2026 4-Wide 50-Fuel (2910-Style)",
   "isFTC": false,
-  "disableSimplification": false,
+  "disableSimplification": true,
   "rotations": [],
   "position": [
     0.0,
