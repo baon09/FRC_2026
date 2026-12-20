@@ -10,6 +10,44 @@
   ],
   "cameras": [
     {
+      "name": "Chase Cam (FRSim / MoSim Style)",
+      "rotations": [
+        {
+          "axis": "y",
+          "degrees": 24.0
+        }
+      ],
+      "position": [
+        -2.1,
+        0.0,
+        1.45
+      ],
+      "resolution": [
+        1600,
+        900
+      ],
+      "fov": 68.0
+    },
+    {
+      "name": "High Chase Cam (Wide Field)",
+      "rotations": [
+        {
+          "axis": "y",
+          "degrees": 34.0
+        }
+      ],
+      "position": [
+        -3.1,
+        0.0,
+        2.35
+      ],
+      "resolution": [
+        1600,
+        900
+      ],
+      "fov": 72.0
+    },
+    {
       "name": "Front Intake Cam",
       "rotations": [
         {
@@ -42,7 +80,7 @@
       "zeroedRotations": [],
       "zeroedPosition": [
         -0.2921,
-        -0.0,
+        0.0,
         -0.2032
       ]
     },
@@ -50,7 +88,7 @@
       "zeroedRotations": [],
       "zeroedPosition": [
         0.26035,
-        -0.0,
+        0.0,
         -0.4445
       ]
     }
