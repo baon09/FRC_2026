@@ -70,6 +70,7 @@ import frc.robot.subsystems.IntakeSubsystem;
 import frc.robot.subsystems.PoseEstimatorSubsystem;
 import frc.robot.subsystems.ShooterSubsystem;
 import frc.utils.PoseEstimatorCamera;
+import frc.utils.RebuiltSimManager;
 
 /**
  * This class is where the bulk of the robot should be declared. Since
@@ -180,7 +181,9 @@ public class RobotContainer {
         () -> m_robotDrive.allianceRelativeDrive(
             -MathUtil.applyDeadband(m_driverController.getLeftY(), OIConstants.kDriveDeadband),
             -MathUtil.applyDeadband(m_driverController.getLeftX(), OIConstants.kDriveDeadband),
-            -MathUtil.applyDeadband(m_driverController.getRightX(), OIConstants.kDriveDeadband),
+            -MathUtil.applyDeadband(
+                RebuiltSimManager.getDriverTurnAxis(m_driverController),
+                OIConstants.kDriveDeadband),
             true,  true),
         m_robotDrive)
     );

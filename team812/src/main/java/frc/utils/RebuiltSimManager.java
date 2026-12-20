@@ -6,6 +6,7 @@ import java.util.List;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Pose3d;
+import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Rotation3d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
@@ -14,7 +15,9 @@ import edu.wpi.first.math.util.Units;
 import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.networktables.StructArrayPublisher;
 import edu.wpi.first.networktables.StructPublisher;
+import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.RobotBase;
+import edu.wpi.first.wpilibj.XboxController;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import frc.robot.RobotContainer;
 import frc.robot.subsystems.AllianceConfigurationSubsystem;
@@ -95,6 +98,52 @@ public class RebuiltSimManager {
   private double m_hoodPitchRad = HOOD_TRENCH_STOW_PITCH_RAD;
   private double m_fireCooldownSec = 0.0;
   private int m_hubScore = 0;
+
+  /**
+   * Detects macOS raw HID gamepads (such as 8BitDo Ultimate 2C Wireless, DualSense, Switch Pro) in
+   * WPILib desktop simulation where Right Stick X is Axis[2] and Left/Right Triggers are Axis[4]/[5]
+   * ranging [-1, +1] instead of Windows XInput layout. On real roboRIO this always returns false.
+   */
+  public static boolean isMacHidGamepadInSim(XboxController controller) {
+    if (!RobotBase.isSimulation()) {
+      return false;
+    }
+    String os = System.getProperty("os.name", "").toLowerCase();
+    if (!os.contains("mac")) {
+      return false;
+    }
+    int port = controller.getPort();
+    String name = DriverStation.getJoystickName(port).toLowerCase();
+    return DriverStation.getStickAxisCount(port) >= 6 && !name.contains("keyboard");
+  }
+
+  /**
+   * Returns driver turn input in [-1, 1]. Identical to {@code controller.getRightX()} on real hardware;
+   * in macOS simulation, automatically reads Axis[2] on 6-axis HID gamepads like 8BitDo Ultimate 2C
+   * so resting Left Trigger (Axis[4] = -1.0) doesn't spin the robot!
+   */
+  public static double getDriverTurnAxis(XboxController controller) {
+    if (isMacHidGamepadInSim(controller)) {
+      return controller.getRawAxis(2);
+    }
+    return controller.getRightX();
+  }
+
+  /** Returns normalized Left Trigger [0..1], supporting both standard Xbox and macOS 8BitDo HID in sim. */
+  public static double getSimLeftTrigger(XboxController controller) {
+    if (isMacHidGamepadInSim(controller)) {
+      return MathUtil.clamp((controller.getRawAxis(4) + 1.0) * 0.5, 0.0, 1.0);
+    }
+    return controller.getLeftTriggerAxis();
+  }
+
+  /** Returns normalized Right Trigger [0..1], supporting both standard Xbox and macOS 8BitDo HID in sim. */
+  public static double getSimRightTrigger(XboxController controller) {
+    if (isMacHidGamepadInSim(controller)) {
+      return MathUtil.clamp((controller.getRawAxis(5) + 1.0) * 0.5, 0.0, 1.0);
+    }
+    return controller.getRightTriggerAxis();
+  }
 
   public RebuiltSimManager(DriveSubsystemSRX drive, PoseEstimatorSubsystem poseEstimator) {
     this.m_drive = drive;
@@ -196,14 +245,27 @@ public class RebuiltSimManager {
     Pose2d robotPose = m_poseEstimator.getCurrentPose();
     ChassisSpeeds fieldSpeeds = m_drive.getFieldCentricChassisSpeeds();
 
-    // 1. Read live driver/subsystem states (ZERO hardware side effects — read-only!)
+    // Keep simulated robot cleanly inside the 2026 REBUILT field perimeter walls (30"x25" + 2.75" bumpers)
+    double clampedX = MathUtil.clamp(robotPose.getX(), 0.45, FIELD_LENGTH_M - 0.45);
+    double clampedY = MathUtil.clamp(robotPose.getY(), 0.48, FIELD_WIDTH_M - 0.48);
+    if (Math.abs(clampedX - robotPose.getX()) > 1e-4 || Math.abs(clampedY - robotPose.getY()) > 1e-4) {
+      robotPose = new Pose2d(clampedX, clampedY, robotPose.getRotation());
+      m_poseEstimator.setCurrentPose(robotPose);
+      m_drive.resetOdometry(robotPose);
+    }
+
+    // 1. Read live driver/subsystem states (ZERO hardware side effects — supports Xbox, Keyboard & macOS 8BitDo HID!)
+    XboxController driver = RobotContainer.m_driverController;
     boolean intakeActive = SmartDashboard.getBoolean("Intake", false)
-        || RobotContainer.m_driverController.getLeftTriggerAxis() >= 0.4;
-    boolean shooterSpunUp = RobotContainer.m_ShooterSubsystem.getShooterTargetRPM() > 500.0;
-    boolean firingRequested = RobotContainer.m_driverController.getRightTriggerAxis() >= 0.4
+        || getSimLeftTrigger(driver) >= 0.35
+        || driver.getAButton();
+    boolean shooterSpunUp = RobotContainer.m_ShooterSubsystem.getShooterTargetRPM() > 500.0
+        || driver.getRightBumperButton();
+    boolean firingRequested = getSimRightTrigger(driver) >= 0.35
         || RobotContainer.leftJoystick.getRawButton(6)
         || RobotContainer.rightJoystick.getRawButton(1);
     boolean forceTrenchStow = SmartDashboard.getBoolean("Sim/Force Trench Stow", false)
+        || driver.getBButton()
         || RobotContainer.rightJoystick.getRawButton(8);
     boolean autoDeployOnIntake = SmartDashboard.getBoolean("Sim/Auto-Deploy On Intake", true);
 
