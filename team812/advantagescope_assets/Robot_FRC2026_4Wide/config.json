@@ -1,0 +1,58 @@
+{
+  "name": "FRC 2026 4-Wide 50-Fuel (2910-Style)",
+  "isFTC": false,
+  "disableSimplification": false,
+  "rotations": [],
+  "position": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "cameras": [
+    {
+      "name": "Front Intake Cam",
+      "rotations": [
+        {
+          "axis": "y",
+          "degrees": 18.0
+        }
+      ],
+      "position": [
+        0.22,
+        0.0,
+        0.5
+      ],
+      "resolution": [
+        1280,
+        720
+      ],
+      "fov": 78.0
+    }
+  ],
+  "components": [
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        -0.2921,
+        -0.0,
+        -0.2032
+      ]
+    },
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        0.26035,
+        -0.0,
+        -0.4445
+      ]
+    }
+  ]
+}

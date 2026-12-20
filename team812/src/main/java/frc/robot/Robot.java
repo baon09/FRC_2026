@@ -17,6 +17,7 @@ import edu.wpi.first.networktables.NetworkTable;
 import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.wpilibj.DataLogManager;
 import edu.wpi.first.wpilibj.DriverStation;
+import edu.wpi.first.wpilibj.RobotBase;
 import edu.wpi.first.wpilibj.RobotController;
 import edu.wpi.first.wpilibj.TimedRobot;
 import edu.wpi.first.wpilibj.Timer;
@@ -27,6 +28,7 @@ import edu.wpi.first.wpilibj2.command.CommandScheduler;
 import frc.robot.Constants.ModuleConstants;
 import frc.robot.Constants.RioConstants;
 import frc.robot.subsystems.DriveSubsystemSRX.DrivingMode;
+import frc.utils.RebuiltSimManager;
 
 /**
  * The VM is configured to automatically run this class, and to call the functions corresponding to
@@ -38,6 +40,7 @@ public class Robot extends TimedRobot {
   private Command m_autonomousCommand;
 
   private RobotContainer m_robotContainer;
+  private RebuiltSimManager m_rebuiltSimManager;
   public static NetworkTable nttable;
   private static boolean debug = true;
   private static boolean usingCameraServer = false; // Set to true to enable the usb camera plugged into the roboRIO.
@@ -94,6 +97,11 @@ public class Robot extends TimedRobot {
     }
 
     m_robotContainer = new RobotContainer();
+    if (RobotBase.isSimulation()) {
+      m_rebuiltSimManager = new RebuiltSimManager(
+          RobotContainer.m_robotDrive,
+          RobotContainer.m_poseEstimatorSubsystem);
+    }
     if (debug) SmartDashboard.putData(CommandScheduler.getInstance()); // This puts running commands on the shuffleboard.
 
   }
@@ -196,5 +204,12 @@ public class Robot extends TimedRobot {
    */
   @Override
   public void testPeriodic() {
+  }
+
+  @Override
+  public void simulationPeriodic() {
+    if (m_rebuiltSimManager != null) {
+      m_rebuiltSimManager.update(0.02);
+    }
   }
 }
