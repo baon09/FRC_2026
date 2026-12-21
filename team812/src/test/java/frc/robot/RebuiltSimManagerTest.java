@@ -29,7 +29,7 @@ class RebuiltSimManagerTest {
   }
 
   @Test
-  void testRobotActuallyDrivesAndTurnsInSimulation() {
+  void testRobotActuallyDrivesAndTurnsInSimulation() throws InterruptedException {
     assertTrue(HAL.initialize(500, 0));
     DriverStationSim.setEnabled(true);
     DriverStationSim.setAutonomous(false);
@@ -45,6 +45,7 @@ class RebuiltSimManagerTest {
     for (int i = 0; i < 40; i++) {
       drive.allianceRelativeDrive(0.8, 0.0, 0.0, true, false);
       drive.simulationPeriodic();
+      Thread.sleep(5);
       drive.periodic();
       poseEst.periodic();
     }
