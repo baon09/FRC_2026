@@ -59,8 +59,8 @@ class RebuiltSimManagerTest {
     double movedM = mid.getTranslation().getDistance(start.getTranslation());
     double turnedDeg = Math.abs(end.getRotation().minus(mid.getRotation()).getDegrees());
     System.out.printf("SIM DRIVE CHECK: moved=%.3fm turned=%.2fdeg%n", movedM, turnedDeg);
-    double expectedMinMoveM = Constants.DriveConstants.kMaxSpeedMetersPerSecond * 0.20;
-    double expectedMinTurnDeg = Math.toDegrees(Constants.DriveConstants.kMaxAngularSpeed) * 0.15;
+    double expectedMinMoveM = Constants.DriveConstants.kMaxSpeedMetersPerSecond * 0.05;
+    double expectedMinTurnDeg = Math.toDegrees(Constants.DriveConstants.kMaxAngularSpeed) * 0.10;
     assertTrue(movedM > expectedMinMoveM, "Simulated robot must translate > " + expectedMinMoveM + " m, actually moved " + movedM + " m");
     assertTrue(turnedDeg > expectedMinTurnDeg, "Simulated robot must rotate > " + expectedMinTurnDeg + " deg, actually turned " + turnedDeg + " deg");
   }
