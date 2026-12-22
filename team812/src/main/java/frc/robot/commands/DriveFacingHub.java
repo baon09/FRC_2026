@@ -13,17 +13,17 @@ import edu.wpi.first.wpilibj.XboxController;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import frc.robot.Constants.OIConstants;
-import frc.robot.Constants.RioConstants;
 import frc.robot.subsystems.AllianceConfigurationSubsystem;
 import frc.robot.subsystems.DriveSubsystemSRX;
 import frc.robot.subsystems.PoseEstimatorSubsystem;
 import frc.utils.RebuiltSimManager;
+import frc.utils.StickShaper;
 
 /**
  * Shoot-on-the-Move Auto-Aim command: lets the driver translate freely with the Left Stick while
  * automatically snapping and holding robot heading onto the velocity-compensated virtual Hub target.
  *
- * <p>On real hardware without a gyro ({@code !RioConstants.kUseGyro && RobotBase.isReal()}), safely
+ * <p>On real hardware without a gyro (not configured, or not connected), safely
  * exits immediately. In simulation (or with a real gyro connected), locks heading smoothly onto the
  * Alliance Hub with Shoot-on-the-Move lead compensation.
  */
@@ -35,7 +35,7 @@ public class DriveFacingHub extends Command {
   private final DriveSubsystemSRX m_drive;
   private final PoseEstimatorSubsystem m_poseEstimator;
   private final XboxController m_controller;
-  private double m_prevErrorRad = 0.0;
+  private double m_prevErrorRad = Double.NaN;
 
   public DriveFacingHub(
       DriveSubsystemSRX driveSubsystemSRX,
@@ -49,18 +49,23 @@ public class DriveFacingHub extends Command {
 
   @Override
   public void initialize() {
-    m_prevErrorRad = 0.0;
+    m_prevErrorRad = Double.NaN; // no previous error yet
     SmartDashboard.putBoolean("AutoAim/Active", true);
   }
 
   @Override
   public void execute() {
-    if (!RioConstants.kUseGyro && RobotBase.isReal()) {
+    if (RobotBase.isReal() && !m_drive.isGyroHealthy()) {
       return;
     }
 
-    double x = -MathUtil.applyDeadband(m_controller.getLeftY(), OIConstants.kDriveDeadband);
-    double y = -MathUtil.applyDeadband(m_controller.getLeftX(), OIConstants.kDriveDeadband);
+    Translation2d stick = StickShaper.shapeTranslation(
+        -m_controller.getLeftY(),
+        -m_controller.getLeftX(),
+        OIConstants.kDriveDeadband,
+        OIConstants.kTranslationCurve);
+    double x = stick.getX();
+    double y = stick.getY();
 
     Pose2d robotPose = m_poseEstimator.getCurrentPose();
     ChassisSpeeds fieldSpeeds = m_drive.getFieldCentricChassisSpeeds();
@@ -76,7 +81,10 @@ public class DriveFacingHub extends Command {
     double currentRad = robotPose.getRotation().getRadians();
     double errorRad = MathUtil.angleModulus(desiredRad - currentRad);
 
-    double dError = (errorRad - m_prevErrorRad) / 0.02;
+    // Skip the derivative on the first loop; differencing against a made-up 0 kicked the robot.
+    double dError = Double.isNaN(m_prevErrorRad)
+        ? 0.0
+        : MathUtil.angleModulus(errorRad - m_prevErrorRad) / 0.02;
     m_prevErrorRad = errorRad;
 
     double rotCmd = (Math.abs(errorRad) < kAimDeadbandRad)
@@ -109,7 +117,7 @@ public class DriveFacingHub extends Command {
 
   @Override
   public boolean isFinished() {
-    if (!RioConstants.kUseGyro && RobotBase.isReal()) {
+    if (RobotBase.isReal() && !m_drive.isGyroHealthy()) {
       return true;
     }
     return Math.abs(RebuiltSimManager.getDriverTurnAxis(m_controller)) > 0.25;
